@@ -175,6 +175,14 @@
   .toast.show { opacity: 1; }
   .jump-list { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
   .btn-sm { padding: 2px 7px; font-size: 11px; border-radius: 5px; }
+  .tab-badge {
+    display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 999px;
+    font-size: 10px; font-family: var(--mono); font-weight: 700;
+    background: rgba(245,158,11,.2); color: var(--warn); border: 1px solid rgba(245,158,11,.35);
+  }
+  .tab-badge.bad { background: rgba(248,113,113,.2); color: var(--bad); border-color: rgba(248,113,113,.35); }
+  table.compact { font-size: 11.2px; }
+  table.compact th, table.compact td { padding: 5px 5px; }
   .b-LEGACY, .b-solo { color: var(--muted); background: rgba(139,152,176,.1); border-color: rgba(139,152,176,.22); }
   .b-orch { color: var(--purple); background: rgba(167,139,250,.12); border-color: rgba(167,139,250,.3); }
   .b-subagent { color: var(--cyan); background: rgba(34,211,238,.1); border-color: rgba(34,211,238,.28); }
@@ -244,7 +252,7 @@
   <button class="tab" data-tab="overview">Overview &amp; Cache</button>
   <button class="tab" data-tab="models">Models &amp; Orchestrator</button>
   <button class="tab" data-tab="convs">Conversations</button>
-  <button class="tab" data-tab="logs">Logs &amp; Health</button>
+  <button class="tab" data-tab="logs" id="logsTabBtn">Logs &amp; Health<span class="tab-badge" id="logsBadge" style="display:none;">0</span></button>
 </nav>
 
 <main>
@@ -336,7 +344,16 @@
 
     <div class="grid g-2 mt">
       <div class="card">
-        <h3><span>Daily Token Usage &amp; Cache Hit %</span><span class="muted">last 21 active days</span></h3>
+        <h3>
+          <span>Daily Trend</span>
+          <span style="display:inline-flex;gap:8px;align-items:center;">
+            <span class="seg" id="dailyModeSeg">
+              <button data-mode="tokens" class="active">Tokens</button>
+              <button data-mode="cost">Est. $</button>
+            </span>
+            <span class="muted" id="dailyMeta">last 21 active days</span>
+          </span>
+        </h3>
         <div class="svg-box" id="dailyChart"></div>
       </div>
       <div class="card">
@@ -353,7 +370,7 @@
     <div class="card">
       <h3><span>Per-Model Performance &amp; Controlled Cache Hits (gap ≤ 120s)</span><span class="muted">click header to sort</span></h3>
       <div class="table-wrap">
-        <table id="modelsTable">
+        <table id="modelsTable" class="compact">
           <thead>
             <tr>
               <th class="sort" data-k="label">Model</th>
@@ -415,17 +432,34 @@
     </div>
 
     <div class="card mt">
+      <h3><span>Reasoning Effort Comparison</span><span class="muted">medium vs high vs xhigh per family</span></h3>
+      <div class="table-wrap">
+        <table class="compact">
+          <thead>
+            <tr>
+              <th>Model</th><th>Role</th><th class="num">Convs</th><th class="num">Steps</th>
+              <th class="num">Handoffs</th><th class="num">Lat med / p90</th>
+              <th class="num">EP med</th><th class="num">Out avg</th>
+              <th class="num">Hit %</th><th class="num">Cmd≠0</th><th class="num" id="reasCpsCol">$/Stp</th>
+            </tr>
+          </thead>
+          <tbody id="reasoningBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card mt">
       <h3><span>Planner → Executor Pairings</span><span class="muted">sorted by handoffs</span></h3>
       <div class="table-wrap">
-        <table>
+        <table class="compact">
           <thead>
             <tr>
               <th>Planner → Executor</th>
               <th class="num">Convs</th><th class="num">Handoffs</th>
-              <th class="num">Med / Avg Exec Steps</th><th class="num">≤2-Step %</th>
-              <th class="num">Review %</th><th class="num">Plan Lat med</th>
-              <th class="num">Exec #1 Lat</th><th class="num">Exec #1 Hit</th>
-              <th class="num">Exec #1 Uncached</th>
+              <th class="num">Exec Steps</th><th class="num">≤2-Stp</th>
+              <th class="num">Rev %</th><th class="num">Plan med</th>
+              <th class="num">Exec #1</th><th class="num">#1 Hit</th>
+              <th class="num">#1 In</th>
             </tr>
           </thead>
           <tbody id="pairingsBody"></tbody>
@@ -450,7 +484,7 @@
     </div>
     <div class="card" style="padding:0;">
       <div class="table-wrap" style="max-height:680px;">
-        <table>
+        <table class="compact">
           <thead>
             <tr>
               <th>Conversation</th><th>Mode</th><th>Last Model</th>
@@ -568,6 +602,7 @@ const state = {
   tab: "live",
   win: "all",
   attrMode: "tokens",
+  dailyMode: "tokens",
   excludeSub: false,
   paused: false,
   selectedCid: "",
@@ -823,7 +858,25 @@ function renderAll() {
     $("liveCostCol").textContent = `Est. ${ul}`;
     $("modelsCostCol").textContent = `Est. ${ul}`;
     $("modelsCpsCol").textContent = `${ul}/Stp`;
+    $("reasCpsCol").textContent = `${ul}/Stp`;
     $("convCostCol").textContent = `Est. ${ul}`;
+  }
+  if (m.health) {
+    const alertCount = (m.health.crashes && m.health.crashes.nonzero || 0)
+      + (m.health.quota_events && m.health.quota_events.length || 0)
+      + (m.health.ls_levels && m.health.ls_levels.error || 0)
+      + (m.health.ls_levels && m.health.ls_levels.warn || 0);
+    const bad = (m.health.crashes && m.health.crashes.nonzero > 0)
+      || (m.health.quota_events && m.health.quota_events.length > 0)
+      || (m.health.ls_levels && m.health.ls_levels.error > 0);
+    const lb = $("logsBadge");
+    if (alertCount > 0) {
+      lb.style.display = "inline-block";
+      lb.textContent = String(alertCount);
+      lb.className = "tab-badge" + (bad ? " bad" : "");
+    } else {
+      lb.style.display = "none";
+    }
   }
 
   // Populate conversation selector
@@ -1180,13 +1233,42 @@ function renderDailyChart(daily) {
     el.innerHTML = `<div class="muted" style="padding:36px 0;text-align:center;">No data in window.</div>`;
     return;
   }
-  const W = 600, H = 205, padL = 44, padR = 34, padT = 16, padB = 34;
+  const ul = (state.metrics && state.metrics.quota && state.metrics.quota.unit_label) || "$";
+  const byCost = state.dailyMode === "cost";
+  const W = 600, H = 205, padL = 48, padR = 34, padT = 16, padB = 34;
   const cw = W - padL - padR, ch = H - padT - padB;
-  const maxTot = Math.max(1, ...daily.map((d) => d.in + d.cac));
   const bw = cw / daily.length;
   const yHit = (v) => padT + ch - (v / 100) * ch;
   const hitPts = daily.map((d, i) => d.hit_pct == null ? null : `${(padL + i * bw + bw / 2).toFixed(1)},${yHit(d.hit_pct).toFixed(1)}`).filter(Boolean).join(" ");
 
+  if (byCost) {
+    const maxCost = Math.max(0.01, ...daily.map((d) => d.est_cost || 0));
+    $("dailyMeta").textContent = `max ${fmtUnits(maxCost, ul)}/day`;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+      ${[0, .5, 1].map((f) => {
+        const y = padT + ch * (1 - f);
+        return `<line x1="${padL}" x2="${padL + cw}" y1="${y}" y2="${y}" stroke="#1c2433"/>
+          <text x="${padL - 5}" y="${y + 4}" text-anchor="end" font-size="10" fill="#8b98b0">${f === 0 ? (ul === "$" ? "$0" : "0") : fmtUnits(maxCost * f, ul)}</text>
+          <text x="${padL + cw + 4}" y="${y + 4}" font-size="10" fill="#34d399">${Math.round(f * 100)}%</text>`;
+      }).join("")}
+      ${daily.map((d, i) => {
+        const v = d.est_cost || 0;
+        const barH = (v / maxCost) * ch;
+        const bx = padL + i * bw + bw * 0.18;
+        const barW = Math.max(3, bw * 0.64);
+        const showLbl = daily.length <= 12 || i % 3 === 0 || i === daily.length - 1;
+        return `<rect x="${bx.toFixed(1)}" y="${(padT + ch - barH).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, barH).toFixed(1)}" fill="rgba(167,139,250,.75)" rx="2"/>
+          ${showLbl ? `<text x="${(bx + barW / 2).toFixed(1)}" y="${padT + ch + 14}" text-anchor="middle" font-size="9" fill="#8b98b0">${d.date.slice(5)}</text>` : ""}`;
+      }).join("")}
+      <polyline points="${hitPts}" fill="none" stroke="#34d399" stroke-width="1.6"/>
+      <text x="${padL}" y="${H - 5}" font-size="10" fill="#a78bfa">■ Est. ${esc(ul)} / Day</text>
+      <text x="${padL + 112}" y="${H - 5}" font-size="10" fill="#34d399">― Hit %</text>
+    </svg>`;
+    return;
+  }
+
+  $("dailyMeta").textContent = "last 21 active days";
+  const maxTot = Math.max(1, ...daily.map((d) => d.in + d.cac));
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}">
     ${[0, .5, 1].map((f) => {
       const y = padT + ch * (1 - f);
@@ -1288,6 +1370,22 @@ function renderModels() {
       <div class="num">${fmtUnits(r.est_cost, ul)} <span class="muted">(${r.cost_share_pct}%)</span></div>
     </div>
   `).join("") || `<div class="muted">No model data in window.</div>`;
+
+  // Reasoning effort comparison table
+  const rs = state.metrics.reasoning_summary || [];
+  $("reasoningBody").innerHTML = rs.map((r) => `<tr>
+    <td><b>${esc(r.label)}</b></td>
+    <td><span class="badge ${r.role === "exec" ? "b-orch" : r.role === "plan" ? "b-NEW" : "b-LEGACY"}">${esc(r.role)}</span></td>
+    <td class="num">${r.convs}</td>
+    <td class="num">${r.steps}</td>
+    <td class="num">${r.handoffs}</td>
+    <td class="num">${r.lat_med}s <span class="muted">/ ${r.lat_p90}s</span></td>
+    <td class="num">${r.ep_lat_med ? r.ep_lat_med + "s" : "—"}</td>
+    <td class="num">${fmtTok(r.out_avg)}</td>
+    <td class="num" style="color:${hitColor(r.hit_pct)}">${fmtPct(r.hit_pct)}</td>
+    <td class="num muted">${r.cmd_fail_pct}%</td>
+    <td class="num">${fmtUnits(r.cost_per_step, ul)}</td>
+  </tr>`).join("") || `<tr><td colspan="11" class="muted">No reasoning tier samples in window.</td></tr>`;
 }
 
 function renderConversations() {
@@ -1448,6 +1546,13 @@ document.querySelectorAll("#attrModeSeg button").forEach((b) => {
     state.attrMode = b.dataset.mode;
     document.querySelectorAll("#attrModeSeg button").forEach((x) => x.classList.toggle("active", x === b));
     renderOverview();
+  };
+});
+document.querySelectorAll("#dailyModeSeg button").forEach((b) => {
+  b.onclick = () => {
+    state.dailyMode = b.dataset.mode;
+    document.querySelectorAll("#dailyModeSeg button").forEach((x) => x.classList.toggle("active", x === b));
+    renderDailyChart(state.metrics && state.metrics.daily_trend);
   };
 });
 $("exportJsonBtn").onclick = () => {

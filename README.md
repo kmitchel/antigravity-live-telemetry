@@ -69,7 +69,12 @@ python server.py --once --window 7d --json
 
 # Live refreshing terminal watcher
 python server.py --watch
+
+# Verify discovered Antigravity paths & port status
+python server.py --doctor
 ```
+
+Set `ANTIGRAVITY_DIR` or `ANTIGRAVITY_LOGS_DIR` if your Antigravity data lives in a non-default location (auto-detected on Windows, macOS, and Linux/XDG).
 
 ---
 

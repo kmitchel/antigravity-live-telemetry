@@ -258,19 +258,47 @@ def pretty_model(model: str) -> str:
     return mapping.get(model, model)
 
 
+def reasoning_effort(model: str) -> str:
+    if not model:
+        return "other"
+    m = model.lower()
+    if "xhigh" in m:
+        return "xhigh"
+    if "high" in m:
+        return "high"
+    if "medium" in m:
+        return "medium"
+    if "low" in m:
+        return "low"
+    return "other"
+
+
 def default_paths() -> Dict[str, Path]:
     home = Path.home()
-    appdata = Path(os.environ.get("APPDATA", str(home / "AppData" / "Roaming")))
-    gemini_dir = home / ".gemini" / "antigravity"
+    env_gdir = os.environ.get("ANTIGRAVITY_DIR")
+    gemini_dir = Path(env_gdir).expanduser() if env_gdir else (home / ".gemini" / "antigravity")
+
+    env_ldir = os.environ.get("ANTIGRAVITY_LOGS_DIR")
+    if env_ldir:
+        logs_dir = Path(env_ldir).expanduser()
+    elif os.name == "nt":
+        appdata = Path(os.environ.get("APPDATA", str(home / "AppData" / "Roaming")))
+        logs_dir = appdata / "Antigravity" / "logs"
+    elif os.uname().sysname == "Darwin":
+        logs_dir = home / "Library" / "Application Support" / "Antigravity" / "logs"
+    else:
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config")))
+        logs_dir = xdg / "Antigravity" / "logs"
+
     return {
         "gemini_dir": gemini_dir,
         "brain_dir": gemini_dir / "brain",
         "db_path": gemini_dir / "conversation_summaries.db",
         "crashes_dir": gemini_dir / "crashes",
         "daemon_dir": gemini_dir / "daemon",
-        "logs_dir": appdata / "Antigravity" / "logs",
-        "ls_log": appdata / "Antigravity" / "logs" / "language_server.log",
-        "main_log": appdata / "Antigravity" / "logs" / "main.log",
+        "logs_dir": logs_dir,
+        "ls_log": logs_dir / "language_server.log",
+        "main_log": logs_dir / "main.log",
     }
 
 
@@ -1505,6 +1533,7 @@ class AntigravityMonitor:
                     "model": m,
                     "label": pretty_model(m),
                     "family": model_family(m),
+                    "effort": reasoning_effort(m),
                     "role": dominant_role,
                     "rates": rates,
                     "convs": len(ms["convs"]),
@@ -1576,6 +1605,30 @@ class AntigravityMonitor:
                     "step1_cost_avg": round(ps["step1_cost_in"] / ps["step1_n"], 3) if ps["step1_n"] else 0.0,
                 })
 
+            # Reasoning effort comparison (for families with >= 2 tiers or notable volume)
+            effort_order = {"low": 0, "medium": 1, "high": 2, "xhigh": 3, "other": 4}
+            reasoning_summary = []
+            for fam in ("neon", "hydrogen", "helium", "carbon"):
+                fam_models = [x for x in models_out if x["family"] == fam and x["effort"] != "other" and x["steps"] > 0]
+                fam_models.sort(key=lambda x: effort_order.get(x["effort"], 9))
+                for xm in fam_models:
+                    reasoning_summary.append({
+                        "family": fam,
+                        "effort": xm["effort"],
+                        "label": xm["label"],
+                        "role": xm["role"],
+                        "convs": xm["convs"],
+                        "steps": xm["steps"],
+                        "handoffs": xm["handoffs"],
+                        "lat_med": xm["lat_med"],
+                        "lat_p90": xm["lat_p90"],
+                        "ep_lat_med": xm["ep_lat_med"],
+                        "out_avg": xm["out_avg"],
+                        "cmd_fail_pct": xm["cmd_fail_pct"],
+                        "cost_per_step": xm["cost_per_step"],
+                        "hit_pct": xm["hit_pct"],
+                    })
+
             total_prompt = total_in + total_cac
             overall_hit = (total_cac / total_prompt * 100.0) if total_prompt > 0 else None
             total_gen_s = plan_gen_s + exec_gen_s
@@ -1641,6 +1694,7 @@ class AntigravityMonitor:
                 "active_cid": active_cid,
                 "summary": {
                     "conversations_total": len(conv_rows),
+                    "conversations_returned": min(len(conv_rows), 250),
                     "conversations_all": len(self.conversations),
                     "orch_convs": orch_convs,
                     "solo_convs": solo_convs,
@@ -1674,9 +1728,10 @@ class AntigravityMonitor:
                 "ttl_curve": ttl_curve,
                 "daily_trend": daily_trend,
                 "models": models_out,
+                "reasoning_summary": reasoning_summary,
                 "pairings": pairings_out,
                 "plan_reviews": recent_reviews[:50],
-                "conversations": conv_rows[:120],
+                "conversations": conv_rows[:250],
                 "insights": insights,
                 "quota": {
                     "unit_label": self.weights["unit_label"],

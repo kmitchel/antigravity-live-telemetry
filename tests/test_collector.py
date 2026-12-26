@@ -274,6 +274,41 @@ class TestCollector(unittest.TestCase):
             self.assertFalse(wp.exists())
             self.assertAlmostEqual(mon2.get_metrics("all")["summary"]["est_cost_total"], 10.65, places=2)
 
+    def test_env_paths_reasoning_and_post_origin_guard(self) -> None:
+        import os
+        from collector import default_paths, reasoning_effort
+        from server import is_allowed_post_origin
+
+        old_g = os.environ.get("ANTIGRAVITY_DIR")
+        old_l = os.environ.get("ANTIGRAVITY_LOGS_DIR")
+        try:
+            os.environ["ANTIGRAVITY_DIR"] = "/tmp/custom-ag"
+            os.environ["ANTIGRAVITY_LOGS_DIR"] = "/tmp/custom-logs"
+            p = default_paths()
+            self.assertEqual(p["gemini_dir"], Path("/tmp/custom-ag"))
+            self.assertEqual(p["logs_dir"], Path("/tmp/custom-logs"))
+        finally:
+            if old_g is None:
+                os.environ.pop("ANTIGRAVITY_DIR", None)
+            else:
+                os.environ["ANTIGRAVITY_DIR"] = old_g
+            if old_l is None:
+                os.environ.pop("ANTIGRAVITY_LOGS_DIR", None)
+            else:
+                os.environ["ANTIGRAVITY_LOGS_DIR"] = old_l
+
+        self.assertEqual(reasoning_effort("gemini-4-neon-medium"), "medium")
+        self.assertEqual(reasoning_effort("gemini-helium-xhigh"), "xhigh")
+        self.assertEqual(reasoning_effort("gemini-4-hydrogen-high"), "high")
+        self.assertEqual(reasoning_effort("gemini-flash-worker-agy"), "other")
+
+        # Loopback CSRF / origin guard
+        self.assertTrue(is_allowed_post_origin(None, "127.0.0.1:8765"))
+        self.assertTrue(is_allowed_post_origin("http://127.0.0.1:8765", "127.0.0.1:8765"))
+        self.assertTrue(is_allowed_post_origin("http://localhost:8765", "localhost:8765"))
+        self.assertFalse(is_allowed_post_origin("https://evil.example", "127.0.0.1:8765"))
+        self.assertFalse(is_allowed_post_origin("http://127.0.0.1:8765", "evil.example:8765"))
+
 
 if __name__ == "__main__":
     unittest.main()

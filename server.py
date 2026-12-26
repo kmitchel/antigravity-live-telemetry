@@ -16,10 +16,69 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from collector import AntigravityMonitor
+from collector import AntigravityMonitor, default_paths
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
+def is_allowed_post_origin(origin: Optional[str], host_header: Optional[str]) -> bool:
+    """Allow local non-browser clients (no Origin) and same-host loopback origins only."""
+    if host_header:
+        host_only = host_header.split(":", 1)[0].strip().lower()
+        if host_header.startswith("["):
+            host_only = host_header.split("]", 1)[0] + "]"
+        if host_only not in LOOPBACK_HOSTS:
+            return False
+    if not origin:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(origin)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    return (parsed.hostname or "").lower() in LOOPBACK_HOSTS
+
+
+def run_doctor(host: str, port: int) -> int:
+    import platform
+    import socket
+
+    paths = default_paths()
+    print(f"Antigravity Live Telemetry — Environment Check")
+    print(f"Python: {platform.python_version()} | OS: {platform.system()} {platform.release()}")
+    print("-" * 64)
+    all_ok = True
+    for key in ("gemini_dir", "brain_dir", "db_path", "crashes_dir", "daemon_dir", "logs_dir", "ls_log", "main_log"):
+        p = paths[key]
+        exists = p.exists()
+        detail = ""
+        if exists and p.is_file():
+            detail = f"({p.stat().st_size:,} bytes)"
+        elif exists and key == "brain_dir":
+            cnt = sum(1 for e in p.iterdir() if e.is_dir() and (e / ".system_generated" / "logs" / "transcript.jsonl").exists())
+            detail = f"({cnt} conversations with transcript.jsonl)"
+        status = "OK" if exists else "MISSING"
+        if key in ("brain_dir", "logs_dir") and not exists:
+            all_ok = False
+        print(f"  [{status:7s}] {key:12s} {p} {detail}")
+
+    s = socket.socket()
+    try:
+        s.bind((host, port))
+        print(f"  [FREE   ] port         {host}:{port}")
+    except OSError:
+        print(f"  [IN USE ] port         {host}:{port} (already running or busy)")
+    finally:
+        s.close()
+
+    weights_file = APP_DIR / "cost_weights.json"
+    print(f"  [INFO   ] weights      {weights_file} ({'custom override' if weights_file.exists() else 'default Google API USD preset'})")
+    print("-" * 64)
+    print("Result:", "READY" if all_ok else "MISSING REQUIRED DIRECTORIES (set ANTIGRAVITY_DIR / ANTIGRAVITY_LOGS_DIR)")
+    return 0 if all_ok else 1
 
 
 def _fmt_tok(n: int) -> str:
@@ -339,6 +398,10 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")
 
         def do_POST(self) -> None:
+            if not is_allowed_post_origin(self.headers.get("Origin"), self.headers.get("Host")):
+                self._send_json({"error": "Cross-origin POST rejected"}, status=403)
+                return
+
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
 
@@ -412,10 +475,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--open", action="store_true", help="Open dashboard in default browser")
     parser.add_argument("--once", action="store_true", help="Print one-shot CLI telemetry summary and exit")
     parser.add_argument("--watch", action="store_true", help="Live terminal dashboard mode")
+    parser.add_argument("--doctor", action="store_true", help="Check discovered Antigravity log paths and port status")
     parser.add_argument("--json", action="store_true", help="With --once, emit JSON snapshot")
     parser.add_argument("--window", choices=["all", "30d", "7d", "24h"], default="all", help="Time window for CLI mode")
     parser.add_argument("--conv", default="latest", help="Conversation ID (or prefix / 'latest') for CLI mode")
     args = parser.parse_args(argv)
+
+    if args.doctor:
+        return run_doctor(args.host, args.port)
 
     monitor = AntigravityMonitor()
     monitor.refresh()
