@@ -1,0 +1,19 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local user overrides & exports
+cost_weights.json
+*.tmp
+*.log
+*.csv
+antigravity-metrics-*.json
+
+# OS / Editor / Shortcuts
+*.lnk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
