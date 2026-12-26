@@ -4,6 +4,20 @@
 
 Built with pure **Python 3.10+ stdlib** and vanilla HTML/CSS/SVG/JS — no `pip install`, no `npm`, no cloud uploads, no tracking.
 
+![Antigravity Live Telemetry — Live Session](docs/screenshots/live-session.png)
+
+> *All screenshots use a synthetic demo dataset (`ANTIGRAVITY_DIR` / `ANTIGRAVITY_LOGS_DIR`) — no real conversations or logs.*
+
+## Screenshots
+
+| Overview & API-Equivalent Cost | Daily `$` Trend & Dynamic Findings |
+|---|---|
+| ![Overview & Cache](docs/screenshots/overview-cache.png) | ![Daily Trend & Findings](docs/screenshots/daily-trend.png) |
+
+| Reasoning Effort & Planner → Executor Pairings |
+|---|
+| ![Models & Orchestrator Pairings](docs/screenshots/models-pairings.png) |
+
 ---
 
 ## Why Use This?
