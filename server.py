@@ -6,7 +6,7 @@ import argparse
 import json
 import mimetypes
 import os
-import sys
+import re
 import threading
 import time
 import urllib.parse
@@ -23,13 +23,24 @@ STATIC_DIR = APP_DIR / "static"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
+class TelemetryHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that exits cleanly even with open SSE connections."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def _extract_host(host_header: str) -> str:
+    h = host_header.strip().lower()
+    if h.startswith("["):
+        return h.split("]", 1)[0] + "]"
+    return h.split(":", 1)[0]
+
+
 def is_allowed_post_origin(origin: Optional[str], host_header: Optional[str]) -> bool:
-    """Allow local non-browser clients (no Origin) and same-host loopback origins only."""
+    """Allow local non-browser clients (no Origin) and same-origin loopback requests only."""
     if host_header:
-        host_only = host_header.split(":", 1)[0].strip().lower()
-        if host_header.startswith("["):
-            host_only = host_header.split("]", 1)[0] + "]"
-        if host_only not in LOOPBACK_HOSTS:
+        if _extract_host(host_header) not in LOOPBACK_HOSTS:
             return False
     if not origin:
         return True
@@ -39,7 +50,16 @@ def is_allowed_post_origin(origin: Optional[str], host_header: Optional[str]) ->
         return False
     if parsed.scheme not in ("http", "https"):
         return False
-    return (parsed.hostname or "").lower() in LOOPBACK_HOSTS
+    if (parsed.hostname or "").lower() not in LOOPBACK_HOSTS:
+        return False
+    if host_header and parsed.netloc.lower() != host_header.strip().lower():
+        return False
+    return True
+
+
+def _safe_filename_part(raw: str, fallback: str = "latest") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "", raw[:12])
+    return cleaned or fallback
 
 
 def run_doctor(host: str, port: int) -> int:
@@ -47,7 +67,7 @@ def run_doctor(host: str, port: int) -> int:
     import socket
 
     paths = default_paths()
-    print(f"Antigravity Live Telemetry — Environment Check")
+    print("Antigravity Live Telemetry — Environment Check")
     print(f"Python: {platform.python_version()} | OS: {platform.system()} {platform.release()}")
     print("-" * 64)
     all_ok = True
@@ -130,6 +150,7 @@ def render_cli_report(monitor: AntigravityMonitor, window: str = "all", conv_id:
         f"(cache={_fmt_tok(s['total_cache_read_tokens'])}, uncached={_fmt_tok(s['total_in_tokens'])}, "
         f"out={_fmt_tok(s['total_out_tokens'])}) | Cache Hit: {s['overall_hit_pct']}%"
     )
+
     def _fu(v: float) -> str:
         return f"${v:,.2f}" if ul == "$" else f"{v:.2f} {ul}"
 
@@ -184,21 +205,37 @@ class SSEHub:
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._seq = 0
+        self._closed = False
         self._latest_payload: Dict[str, Any] = {}
 
     def publish(self, payload: Dict[str, Any]) -> None:
         with self._cond:
+            if self._closed:
+                return
             self._seq += 1
             self._latest_payload = payload
             self._cond.notify_all()
 
-    def wait_next(self, last_seq: int, timeout: float = 15.0) -> tuple[int, Optional[Dict[str, Any]]]:
+    def close(self) -> None:
         with self._cond:
-            if self._seq == last_seq:
+            self._closed = True
+            self._cond.notify_all()
+
+    @property
+    def closed(self) -> bool:
+        with self._lock:
+            return self._closed
+
+    def wait_next(self, last_seq: int, timeout: float = 15.0) -> tuple[int, Optional[Dict[str, Any]], bool]:
+        """Return (seq, payload_or_None, is_closed)."""
+        with self._cond:
+            if not self._closed and self._seq == last_seq:
                 self._cond.wait(timeout=timeout)
+            if self._closed:
+                return self._seq, None, True
             if self._seq == last_seq:
-                return last_seq, None
-            return self._seq, self._latest_payload
+                return last_seq, None, False
+            return self._seq, self._latest_payload, False
 
     @property
     def seq(self) -> int:
@@ -211,7 +248,6 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *args: Any) -> None:
-            # Keep console quiet unless debug needed
             return
 
         def _send_json(self, data: Any, status: int = 200) -> None:
@@ -235,6 +271,8 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
                 ctype = "application/javascript; charset=utf-8"
             elif path.suffix == ".css":
                 ctype = "text/css; charset=utf-8"
+            elif path.suffix == ".svg":
+                ctype = "image/svg+xml"
             self.send_response(200)
             self.send_header("Content-Type", ctype or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
@@ -318,7 +356,7 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
                         self._send_json({"error": "Conversation not found"}, status=404)
                     else:
                         body = csv_text.encode("utf-8")
-                        safe_id = (cid or "latest")[:12]
+                        safe_id = _safe_filename_part(cid or "latest")
                         self.send_response(200)
                         self.send_header("Content-Type", "text/csv; charset=utf-8")
                         self.send_header("Content-Disposition", f'attachment; filename="antigravity-{safe_id}-steps.csv"')
@@ -328,8 +366,7 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
                         self.wfile.write(body)
                     return
 
-                cid = rest
-                conv = monitor.get_conversation(cid or "latest")
+                conv = monitor.get_conversation(rest or "latest")
                 if conv is None:
                     self._send_json({"error": "Conversation not found"}, status=404)
                 else:
@@ -351,17 +388,6 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
                 })
                 return
 
-            if path == "/api/refresh":
-                res = monitor.refresh()
-                hub.publish({
-                    "version": res["version"],
-                    "changed": res["changed"],
-                    "refresh_ms": res["refresh_ms"],
-                    "ts": time.time(),
-                })
-                self._send_json(res)
-                return
-
             if path == "/api/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -369,14 +395,17 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
                 self.send_header("Connection", "keep-alive")
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
+                self.close_connection = True
 
                 last_seq = hub.seq
                 try:
                     init_msg = json.dumps({"version": monitor.version, "ts": time.time(), "init": True})
                     self.wfile.write(f"event: tick\ndata: {init_msg}\n\n".encode("utf-8"))
                     self.wfile.flush()
-                    while True:
-                        new_seq, payload = hub.wait_next(last_seq, timeout=15.0)
+                    while not hub.closed:
+                        new_seq, payload, is_closed = hub.wait_next(last_seq, timeout=15.0)
+                        if is_closed:
+                            break
                         if payload is None:
                             self.wfile.write(b": keepalive\n\n")
                             self.wfile.flush()
@@ -389,7 +418,6 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
                     return
                 return
 
-            # Static files fallback inside STATIC_DIR
             candidate = (STATIC_DIR / path.lstrip("/")).resolve()
             if candidate.is_file() and STATIC_DIR.resolve() in candidate.parents:
                 self._send_file(candidate)
@@ -404,6 +432,17 @@ def make_handler(monitor: AntigravityMonitor, hub: SSEHub):
 
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            if path == "/api/refresh":
+                res = monitor.refresh()
+                hub.publish({
+                    "version": res["version"],
+                    "changed": res["changed"],
+                    "refresh_ms": res["refresh_ms"],
+                    "ts": time.time(),
+                })
+                self._send_json(res)
+                return
 
             if path == "/api/weights/reset":
                 res = monitor.reset_weights()
@@ -509,10 +548,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     stop_event = threading.Event()
     start_watcher(monitor, hub, max(0.5, args.interval), stop_event)
 
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(monitor, hub))
+    server = TelemetryHTTPServer((args.host, args.port), make_handler(monitor, hub))
     url = f"http://{args.host}:{args.port}"
     print(f"Antigravity Monitor running at {url}  (polling every {args.interval:.1f}s)")
-    print("Read-only mode: reads ~/.gemini/antigravity and %APPDATA%\\Antigravity\\logs")
+    print(f"Read-only mode: {monitor.paths['gemini_dir']} | {monitor.paths['logs_dir']}")
     print("Press Ctrl+C to stop.", flush=True)
 
     if args.open:
@@ -524,6 +563,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("\nStopping Antigravity Monitor...")
     finally:
         stop_event.set()
+        hub.close()
         server.server_close()
     return 0
 
