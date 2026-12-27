@@ -180,7 +180,7 @@ def render_cli_report(monitor: AntigravityMonitor, window: str = "all", conv_id:
             f"Idle: {_fmt_dur(conv['idle_s'])} ({conv['warmth']['label']}) | Media: {cs['media_count']} ({cs['media_mb']} MB)"
         )
         lines.append(f"  Advice: {conv['advice_label']}")
-        lines.append("  Recent Steps (DeepSeek-style):")
+        lines.append("  Recent Steps:")
         lines.append(f"  {'STEP':>4s} {'PHASE':5s} {'MODEL':22s} {'CTX':>7s} {'IN':>7s} {'CACHE':>7s} {'OUT':>6s} {'HIT':>6s} {'LAT':>6s} {'EVENT':7s}")
         for st in conv["steps"][-10:]:
             lat = f"{st['lat_s']:.1f}s" if st["lat_s"] is not None else "-"

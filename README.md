@@ -24,7 +24,7 @@ Built with **Python 3.10+ stdlib** and vanilla HTML/CSS/SVG/JS — no `pip insta
 
 | Tab / Surface | What You Get |
 |---|---|
-| **Live Session** | DeepSeek-style per-turn cache meter (`input_tokens`, `cache_read_tokens`, `output_tokens`, hit %, `Est. $`), empirical TTL warmth ticker derived from your own logs, context growth & hit-% SVG chart, `ΔCtx` jump highlights, Top Context Jumps, Parent/Subagent jump links, one-click **Handoff Prompt** modal, and **CSV export**. |
+| **Live Session** | Per-turn prompt cache meter (`input_tokens`, `cache_read_tokens`, `output_tokens`, hit %, `Est. $`), empirical TTL warmth ticker derived from your own logs, context growth & hit-% SVG chart, `ΔCtx` jump highlights, Top Context Jumps, Parent/Subagent jump links, one-click **Handoff Prompt** modal, and **CSV export**. |
 | **Overview & Cache** | KPI cards, **API-equivalent Cost & Rolling 5h / 7d Window** strip, **Where Uncached Input Goes** (`Tokens` vs. `Est. Units`), **Empirical Cache TTL Curve** (same model, ctx ≥ 30k), 21-day trend (`Tokens` vs. `Est. $` + hit-% overlay), **Planner vs. Executor Time Split**, and dynamic findings. |
 | **Models & Orchestrator** | Sortable per-model performance table (hit %, `Est. $`, same/switch hit, latency med/p90, `exit_plan_mode` latency, error rate, non-zero command rate), **Estimated Cost Share by Model**, **Reasoning Effort Comparison** (`Medium` / `High` / `XHigh`), **Planner → Executor Pairings**, executor 1st vs. 2nd+ handoff cold prefills, and `[plan review]` hand-backs. |
 | **Conversations** | Searchable & filterable list (`Orchestrator`, `Solo`, `Subagent`, `Stale & >150k`) with media upload counts, `Est. $`, handoff advisor badges, and one-click **Handoff** extractor. |
