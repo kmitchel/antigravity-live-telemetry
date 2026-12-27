@@ -349,6 +349,11 @@ class TestCollector(unittest.TestCase):
             self.assertAlmostEqual(s["est_cost_total"], 10.65, places=2)
             self.assertAlmostEqual(s["est_cost_saved"], 2.85, places=2)
 
+            cs = mon.get_conversation(cid)["summary"]
+            self.assertAlmostEqual(cs["est_cost_in"], 3.0, places=3)
+            self.assertAlmostEqual(cs["est_cost_cac"], 0.15, places=3)
+            self.assertAlmostEqual(cs["est_cost_out"], 7.5, places=3)
+
             mon.update_weights({"preset": "google_api_usd_batch"})
             self.assertAlmostEqual(mon.get_metrics("all")["summary"]["est_cost_total"], 5.33, places=2)
 

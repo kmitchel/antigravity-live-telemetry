@@ -356,12 +356,13 @@ function renderLive() {
   ap.className = "pill " + (c.advice_key === "warm" ? "good" : c.advice_key.includes("stale") || c.advice_key === "cold" ? "bad" : "warn");
   ap.textContent = c.advice_label;
 
+  const ul = cs.unit_label || "$";
   const ctxColor = cs.last_ctx >= 200000 ? "var(--bad)" : cs.last_ctx >= 150000 ? "var(--warn)" : "var(--text)";
   $("liveKpis").innerHTML = [
-    ["Cache Hit Rate", fmtPct(cs.overall_hit), hitColor(cs.overall_hit), `${fmtTok(cs.total_cac)} cached / ${fmtTok(cs.total_in)} uncached`],
+    ["Cache Hit Rate", fmtPct(cs.overall_hit), hitColor(cs.overall_hit), `${fmtTok(cs.total_cac)} cached (${fmtUnits(cs.est_cost_cac, ul)}) · ${fmtTok(cs.total_in)} uncached (${fmtUnits(cs.est_cost_in, ul)})`],
     ["Current Context", fmtTok(cs.last_ctx), ctxColor, `peak ${fmtTok(cs.peak_ctx)} · start ${fmtTok(cs.first_ctx)}`],
     ["Model Steps", cs.model_steps, "var(--accent)", `${cs.user_turns} user turns · ${cs.handoffs} handoffs · ${cs.plan_reviews} reviews`],
-    ["Output Tokens", fmtTok(cs.total_out), "var(--purple)", `Est. ${fmtUnits(cs.est_cost, cs.unit_label)} (saved ${fmtUnits(cs.est_cost_saved, cs.unit_label)})`],
+    ["Output Tokens", fmtTok(cs.total_out), "var(--purple)", `Output ${fmtUnits(cs.est_cost_out, ul)} · total ${fmtUnits(cs.est_cost, ul)}`],
     ["Tool Reliability", `${cs.step_err} err`, cs.step_err ? "var(--warn)" : "var(--good)", `${cs.cmd_fail}/${cs.cmd_total} cmd≠0 · ${cs.edit_err} edit err / ${cs.tool_results} tools`],
     ["Uploaded Media", `${cs.media_count} files`, cs.media_count >= 5 ? "var(--warn)" : "var(--text)", `${cs.media_mb} MB · transcript ${cs.file_kb} KB`],
   ].map(([k, v, col, sub]) => `
@@ -375,6 +376,10 @@ function renderLive() {
   const totP = Math.max(1, cs.total_in + cs.total_cac);
   const cacPct = (cs.total_cac / totP) * 100;
   const inPct = (cs.total_in / totP) * 100;
+  const cTot = Math.max(0.0001, cs.est_cost || 0);
+  const cpIn = ((cs.est_cost_in || 0) / cTot) * 100;
+  const cpCac = ((cs.est_cost_cac || 0) / cTot) * 100;
+  const cpOut = ((cs.est_cost_out || 0) / cTot) * 100;
   const ctxPct = Math.min(100, (cs.last_ctx / 500000) * 100);
   const lastStep = c.steps[c.steps.length - 1];
   $("liveMeterMeta").textContent = `${c.short_id} · ${c.mode}`;
@@ -387,9 +392,23 @@ function renderLive() {
       <div style="width:${cacPct.toFixed(1)}%;background:var(--good)"></div>
       <div style="width:${inPct.toFixed(1)}%;background:var(--bad)"></div>
     </div>
-    <div class="row-between muted" style="font-size:11px;margin-bottom:14px;">
+    <div class="row-between muted" style="font-size:11px;margin-bottom:12px;">
       <span>■ Cache read: ${fmtTok(cs.total_cac)} (${cacPct.toFixed(1)}%)</span>
       <span>■ Uncached in: ${fmtTok(cs.total_in)} (${inPct.toFixed(1)}%)</span>
+    </div>
+    <div class="row-between">
+      <span>Session Cost Split (${esc(ul)})</span>
+      <span class="mono"><b>${fmtUnits(cs.est_cost, ul)}</b> <span class="muted" style="font-size:10.5px;">(saved ${fmtUnits(cs.est_cost_saved, ul)})</span></span>
+    </div>
+    <div class="meter" style="height:8px;">
+      <div style="width:${cpIn.toFixed(1)}%;background:#f87171"></div>
+      <div style="width:${cpCac.toFixed(1)}%;background:#5b9cf6"></div>
+      <div style="width:${cpOut.toFixed(1)}%;background:#a78bfa"></div>
+    </div>
+    <div class="muted" style="font-size:11px;margin-bottom:12px;">
+      <span style="color:#f87171">■</span> In ${fmtUnits(cs.est_cost_in, ul)} ·
+      <span style="color:#5b9cf6">■</span> Cache ${fmtUnits(cs.est_cost_cac, ul)} ·
+      <span style="color:#a78bfa">■</span> Out ${fmtUnits(cs.est_cost_out, ul)}
     </div>
     <div class="row-between">
       <span>Context Budget (vs 500k ref / 150k handoff mark)</span>
